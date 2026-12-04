@@ -91,6 +91,23 @@ enum ReaderPage {
     Comments,
 }
 
+struct RowSelection {
+    index: usize,
+    url: String,
+}
+
+impl RowSelection {
+    fn resolve(&self, entries: &[Entry]) -> Option<usize> {
+        if entries
+            .get(self.index)
+            .is_some_and(|entry| entry.url == self.url)
+        {
+            return Some(self.index);
+        }
+        entries.iter().position(|entry| entry.url == self.url)
+    }
+}
+
 struct BookmarkApp {
     kind: FeedKind,
     category: usize,
@@ -101,8 +118,8 @@ struct BookmarkApp {
     load_task: Option<Task<()>>,
     // RSS の URL ごとの取得結果と取得時刻。カテゴリの切り替えで使い回す。
     feed_cache: HashMap<String, (Vec<Entry>, Instant)>,
-    // コメント表示中も選択を保つため、表示中の URL とは別に持つ。
-    selected: Option<Entry>,
+    selected_row: Option<RowSelection>,
+    opened_entry: Option<Entry>,
     read: HashSet<String>,
     page: ReaderPage,
     focus: FocusHandle,
@@ -199,7 +216,8 @@ impl BookmarkApp {
             updated: None,
             load_task: None,
             feed_cache: HashMap::new(),
-            selected: None,
+            selected_row: None,
+            opened_entry: None,
             read: HashSet::new(),
             page: ReaderPage::Article,
             focus,
@@ -280,22 +298,36 @@ impl BookmarkApp {
         cx.notify();
     }
 
-    fn open_entry(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.entries.iter().position(|e| e.url == entry.url) {
+    fn selected_index(&self) -> Option<usize> {
+        self.selected_row
+            .as_ref()
+            .and_then(|selection| selection.resolve(&self.entries))
+    }
+
+    fn open_entry(
+        &mut self,
+        index: usize,
+        entry: Entry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let url = entry.url.clone();
+        let selection = RowSelection {
+            index,
+            url: url.clone(),
+        };
+        if let Some(index) = selection.resolve(&self.entries) {
             self.list_scroll.scroll_to_item(index);
         }
-        let url = entry.url.clone();
+        self.selected_row = Some(selection);
         self.read.insert(url.clone());
         self.page = ReaderPage::Article;
-        self.selected = Some(entry);
+        self.opened_entry = Some(entry);
         self.open_article(&url, window, cx);
     }
 
-    fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self
-            .selected
-            .as_ref()
-            .and_then(|s| self.entries.iter().position(|e| e.url == s.url));
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let current = self.selected_index();
         let index = match current {
             Some(index) => index
                 .saturating_add_signed(delta)
@@ -303,14 +335,19 @@ impl BookmarkApp {
             None => 0,
         };
         if current != Some(index)
-            && let Some(entry) = self.entries.get(index).cloned()
+            && let Some(entry) = self.entries.get(index)
         {
-            self.open_entry(entry, window, cx);
+            self.selected_row = Some(RowSelection {
+                index,
+                url: entry.url.clone(),
+            });
+            self.list_scroll.scroll_to_item(index);
+            cx.notify();
         }
     }
 
     fn show_page(&mut self, page: ReaderPage, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = &self.selected else {
+        let Some(entry) = &self.opened_entry else {
             return;
         };
         let url = match page {
@@ -357,7 +394,7 @@ impl BookmarkApp {
     }
 
     fn can_use_reader(&self) -> bool {
-        self.selected.is_some()
+        self.opened_entry.is_some()
             && self.page == ReaderPage::Article
             && self.browser.borrow().has_view()
     }
@@ -419,8 +456,13 @@ impl BookmarkApp {
             return;
         }
         match keystroke.key.as_str() {
-            "j" => self.step(1, window, cx),
-            "k" => self.step(-1, window, cx),
+            "j" => self.move_selection(1, cx),
+            "k" => self.move_selection(-1, cx),
+            "enter" => {
+                if let Some(index) = self.selected_index() {
+                    self.open_entry(index, self.entries[index].clone(), window, cx);
+                }
+            }
             "h" if self.category > 0 => self.select(self.kind, self.category - 1, cx),
             "l" if self.category + 1 < CATEGORIES.len() => {
                 self.select(self.kind, self.category + 1, cx)
@@ -524,7 +566,8 @@ impl BookmarkApp {
             .text_color(rgb(ICON))
             .child(div().font_weight(FontWeight::SEMIBOLD).child("キーボード"));
         for (key, label) in [
-            ("j k", "前後の記事"),
+            ("j k", "選択を移動"),
+            ("Enter", "記事を開く"),
             ("Space", "スクロール"),
             ("1〜9", "カテゴリを選ぶ"),
             ("h l", "前後のカテゴリ"),
@@ -592,10 +635,10 @@ impl BookmarkApp {
         &self,
         index: usize,
         entry: &Entry,
+        selected: bool,
         now: SystemTime,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let selected = self.selected.as_ref().is_some_and(|s| s.url == entry.url);
         let read = self.read.contains(&entry.url);
         let (badge_bg, badge_fg) = match entry.count {
             200.. => (0xb8264a, 0xffffff),
@@ -622,9 +665,9 @@ impl BookmarkApp {
             .cursor_pointer()
             .bg(rgb(if selected { SELECTED } else { 0xffffff }))
             .when(!selected, |el| el.hover(|s| s.bg(rgb(0xf6f8fa))))
-            .on_click(
-                cx.listener(move |app, _, window, cx| app.open_entry(target.clone(), window, cx)),
-            )
+            .on_click(cx.listener(move |app, _, window, cx| {
+                app.open_entry(index, target.clone(), window, cx);
+            }))
             .child(
                 div()
                     .w(px(52.))
@@ -770,8 +813,9 @@ impl BookmarkApp {
             });
         }
         let now = SystemTime::now();
+        let selected = self.selected_index();
         for (index, entry) in self.entries.iter().enumerate() {
-            body = body.child(self.entry_row(index, entry, now, cx));
+            body = body.child(self.entry_row(index, entry, selected == Some(index), now, cx));
         }
         div()
             .w(px(360.))
@@ -895,7 +939,7 @@ impl BookmarkApp {
                 .overflow_hidden()
                 .child(address),
         );
-        if let Some(entry) = &self.selected {
+        if let Some(entry) = &self.opened_entry {
             let mut pages = div()
                 .flex_shrink_0()
                 .flex()
@@ -944,7 +988,7 @@ impl BookmarkApp {
         }
         let reader_shown = self.reader_shown();
         toolbar = toolbar
-            .when(self.selected.is_some(), |el| {
+            .when(self.opened_entry.is_some(), |el| {
                 el.child(
                     icon_button(
                         "reader",
@@ -1016,7 +1060,7 @@ impl BookmarkApp {
                             notice(
                                 "icons/document.svg",
                                 MUTED,
-                                "記事を選ぶと、ここに表示します",
+                                "記事を開くと、ここに表示します",
                                 None,
                             )
                             .child(
@@ -1026,10 +1070,11 @@ impl BookmarkApp {
                                     .gap_1()
                                     .text_sm()
                                     .text_color(rgb(BODY))
-                                    .child("一覧から選ぶか、")
                                     .child(kbd("j"))
                                     .child(kbd("k"))
-                                    .child("キーで前後の記事に移れます。"),
+                                    .child("で選び、")
+                                    .child(kbd("Enter"))
+                                    .child("で開きます。"),
                             ),
                         )
                     })

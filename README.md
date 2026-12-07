@@ -8,12 +8,14 @@
 
 ## 入手
 
-[Releases](https://github.com/diffshare/HatebuReader/releases) で、Windows（x64）と macOS（Apple Silicon）向けの zip を配布しています。
+[Releases](https://github.com/diffshare/HatebuReader/releases) で、Windows（x64）と macOS（Apple Silicon）向けの ZIP を配布しています。ZIP を展開してから起動してください。v0.1.0 から移行するときは、新しい ZIP を手動でダウンロードし、Windows は別のフォルダーへ展開、macOS はアプリを置き換えてください。
 
-どちらも開発者の署名をしていないため、初回の起動時に OS の警告が出ます。
+初回の起動時は OS の警告が出ることがあります。
 
-- Windows：「Windows によって PC が保護されました」と出たら、「詳細情報」から「実行」を選びます。
+- Windows：展開したフォルダー直下の `HatebuReader.exe` を開きます。「Windows によって PC が保護されました」と出たら、「詳細情報」から「実行」を選びます。
 - macOS：`Hatebu Reader.app` を「アプリケーション」に移して開き、開けないと表示されたら「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選びます。
+
+起動後に新しい安定版を自動で確認します。すぐに確認するには、左のカテゴリ欄の「更新を確認」を押します。新版が見つかったら、Windows は「再起動して更新」を押し、macOS は表示された更新画面からインストールします。
 
 ## キーボード操作
 
@@ -37,4 +39,4 @@
 
 ## ライセンス
 
-MIT License です（[LICENSE](LICENSE)）。同梱している Readability.js は Apache License 2.0 です（[assets/readability/LICENSE.md](assets/readability/LICENSE.md)）。配布している zip には、依存ライブラリのライセンス一覧（`THIRD-PARTY-LICENSES.html`）も入っています。
+MIT License です（[LICENSE](LICENSE)）。同梱している Readability.js は Apache License 2.0 です（[assets/readability/LICENSE.md](assets/readability/LICENSE.md)）。配布 ZIP には依存ライブラリのライセンス一覧（`THIRD-PARTY-LICENSES.html`）が入っています。Windows 版では `current/` 内にあります。macOS 版では `Sparkle-LICENSE.txt` も同梱します。

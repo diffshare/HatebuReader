@@ -66,10 +66,90 @@ cargo test --locked webview_runtime -- --ignored --test-threads=1
 ## CI とリリース
 
 - `.github/workflows/ci.yml`：PR と main への push で、Windows と macOS の書式チェック・clippy・テスト・ビルドを行います。WebView2 の統合テストは Windows で試行し、失敗しても全体は止めません。`actions.lock` の検証も行います。
-- `.github/workflows/release.yml`：`v` で始まるタグ（例：`v0.1.0`）を push すると、配布用の zip を作って下書きのリリースに添付します。タグは `Cargo.toml` の `version` と一致させます。配布の設定を変える PR と手動実行では、zip を作って Actions の成果物に置くだけです。
+- `.github/workflows/release.yml`：`v` で始まるタグを push すると、両 OS の ZIP と Windows 更新用のファイルを 1 件の Release 下書きに添付します。タグは `Cargo.toml` の `version` と一致させます。配布の設定を変える PR と手動実行では、テスト用公開鍵でビルドし、同じ形式のファイルを Actions の成果物に保存します。
 - 依存ライブラリのライセンス一覧は [cargo-about](https://github.com/EmbarkStudios/cargo-about) で作ります（`about.toml`、`about.hbs`）。`about.toml` で許可していないライセンスの依存が入ると失敗します。
 - 外部の Action は GitHub の[ワークフローのロックファイル](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles)（`.github/workflows/actions.lock`）で固定します。ワークフローの `uses:` を変えたら `gh actions-lock` で作り直します。更新は Dependabot が PR で知らせます。
 - main は ruleset で保護しています。変更はブランチと PR で入れ、`check (windows-latest)` と `check (macos-latest)` が通る必要があります。
+
+### 更新用の公開鍵を設定する
+
+Windows の更新には Velopack 1.2.161 と [minisign 2.0.0](https://github.com/jedisct1/minisign/releases/tag/2.0.0) を使用します。署名作業を行う端末で、Ed25519 の鍵を生成してパスワードを設定します。`update.pub` の 2 行目を GitHub Actions のリポジトリ変数 `HATEBUREADER_WINDOWS_UPDATE_PUBLIC_KEY` に登録します。
+
+```sh
+minisign -G -E -p update.pub -s update.key
+```
+
+macOS は [Sparkle 2.9.6](https://github.com/sparkle-project/Sparkle/releases/tag/2.9.6) を同梱します。Sparkle の配布アーカイブを展開し、`bin/generate_keys --account hatebureader` を実行します。表示された公開鍵の Base64 1 行をリポジトリ変数 `HATEBUREADER_MACOS_UPDATE_PUBLIC_KEY` に登録します。配布時にその値を `.app` の `Info.plist` の `SUPublicEDKey` に書き込みます。
+
+秘密鍵は署名端末に保管し、バックアップします。GitHub Actions には公開鍵だけを渡します。
+
+### 配布物を署名して公開する
+
+1. バージョンに対応するタグを push します。Release 下書きに Windows と macOS の ZIP、`diffshare.HatebuReader-<version>-full.nupkg`、`releases.win.json` がそろったことを確かめます。
+2. 下書きから `releases.win.json` と macOS の ZIP を空の作業ディレクトリにダウンロードします。対象タグの成功した Actions 実行から取得した成果物と、両ファイルの SHA-256 を照合します。`releases.win.json` はバイト列を変えずに署名します。Sparkle は `generate_appcast` で ZIP に署名して `appcast.xml` に署名を埋め込み、`appcast.xml` 自体にも署名します。
+3. 下のコマンドで署名と macOS ZIP の URL を検証します。`releases.win.json.minisig` と `appcast.xml` を同じ下書きへ添付します。
+4. 両 OS で後述の実機確認を済ませ、下書きの 6 ファイルを 1 件の最新版 Release として同時に公開します。
+
+```sh
+set -eu
+repo=diffshare/HatebuReader
+tag=v0.1.1 # 対象のタグに置き換える
+sparkle_bin=/path/to/Sparkle-2.9.6/bin
+minisign_keys=/path/to/windows-signing-keys
+work=$(mktemp -d)
+gh release download "$tag" --repo "$repo" --dir "$work" \
+  --pattern releases.win.json --pattern "HatebuReader-$tag-macos-arm64.zip"
+cd "$work"
+
+minisign -S -s "$minisign_keys/update.key" -m releases.win.json
+minisign -V -p "$minisign_keys/update.pub" -m releases.win.json
+
+prefix="https://github.com/$repo/releases/download/$tag/"
+zip="HatebuReader-$tag-macos-arm64.zip"
+"$sparkle_bin/generate_appcast" --account hatebureader \
+  --maximum-deltas 0 --download-url-prefix "$prefix" "$work"
+test "$(xmllint --xpath 'count(//enclosure)' appcast.xml)" = 1
+test "$(xmllint --xpath 'string(//enclosure/@url)' appcast.xml)" = "$prefix$zip"
+signature=$(xmllint --xpath 'string(//enclosure/@*[local-name()="edSignature"])' appcast.xml)
+"$sparkle_bin/sign_update" --account hatebureader --verify "$zip" "$signature"
+"$sparkle_bin/sign_update" --account hatebureader --verify appcast.xml
+
+gh release upload "$tag" --repo "$repo" releases.win.json.minisig appcast.xml
+```
+
+`HatebuReader-<tag>-windows-x64.zip` は起動用の `HatebuReader.exe` を直下に、実行ファイルとライセンスを `current/` に収録します。macOS の ZIP は署名ツールがアプリを見つけられるよう、`Hatebu Reader.app` とライセンスを直下に収録します。両 OS とも全量更新を配布します。Windows の実行ファイルにコード署名は付けず、macOS の `.app` には Developer ID を使わないアドホック署名を付けます。
+
+### 配布物と更新を実機で確かめる
+
+公開された GitHub Release を読める検証用リポジトリを使い、専用の鍵で 2 つのバージョンを作ります。両 OS ともビルドに使った `GITHUB_REPOSITORY` の最新 Release を読みに行きます。検証用リポジトリの Actions でタグを順に push し、前節の `repo`、タグ、署名鍵を検証用に差し替えて署名・公開します。
+
+1. 旧版の ZIP をブラウザーでダウンロードして展開します。Windows は `HatebuReader.exe` で起動し、macOS は `.app` を「アプリケーション」へ移して起動します。初回に出る警告と許可操作を確かめます。
+2. 新版の配布前に、更新確認で最新版と分かることを確かめます。Windows では WebView2 の Cookie を残し、macOS では WKWebView に Cookie を保存します。
+3. 新版を公開し、旧版で更新確認します。通知を閉じて通常終了し、再起動しても旧版であることを確かめます。更新を承認するとアプリが再起動して新版になり、Cookie が残ることを確かめます。Windows は ZIP 直下の起動用 `HatebuReader.exe` から新版を再度開けることも確認します。
+4. macOS は Sparkle による更新後と、アプリを終了して開き直したときの両方で、初回警告の再許可なしに起動できることを確かめます。この結果を本番の公開条件にします。
+5. 検証用 Release で署名を付けた後に `releases.win.json` と `appcast.xml` を変更し、更新の拒否を確認します。元の配布ファイルへ戻し、今度は全量パッケージと macOS の ZIP を変更して、インストールが拒否されて旧版を起動できることを確かめます。
+
+配布物をローカルで作るには、各 OS で `cargo install cargo-about --locked --version 0.9.3 --features cli` を実行し、次のコマンドを使います。出力先は `dist/` です。以下では `Cargo.toml` のバージョンが `0.1.1` の場合を示します。`GITHUB_REPOSITORY` を省略すると `diffshare/HatebuReader` を参照します。
+
+Windows（PowerShell 7 と .NET SDK 10 が必要）
+
+```powershell
+$env:GITHUB_REPOSITORY = '<owner>/<test-repo>'
+$env:HATEBUREADER_WINDOWS_UPDATE_PUBLIC_KEY = '<minisign の公開鍵>'
+cargo about generate --fail about.hbs | Set-Content -Encoding utf8 THIRD-PARTY-LICENSES.html
+cargo build --release --locked
+./scripts/package-windows.ps1 -Version 0.1.1 -Label v0.1.1
+```
+
+macOS（Apple Silicon）
+
+```sh
+export GITHUB_REPOSITORY='<owner>/<test-repo>'
+export HATEBUREADER_MACOS_UPDATE_PUBLIC_KEY='<Sparkle の公開鍵>'
+cargo about generate --fail about.hbs > THIRD-PARTY-LICENSES.html
+cargo build --release --locked
+bash scripts/package-macos.sh 0.1.1 v0.1.1
+```
 
 ## 構成
 

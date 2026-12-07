@@ -27,7 +27,7 @@ curl --fail --location --silent --show-error \
 stage="$work/package"
 app="$stage/Hatebu Reader.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
-lipo -verify_arch arm64 target/release/hatebu-reader
+lipo target/release/hatebu-reader -verify_arch arm64
 cp target/release/hatebu-reader "$app/Contents/MacOS/hatebu-reader"
 cp assets/icon/icon.icns "$app/Contents/Resources/icon.icns"
 ditto "$work/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"

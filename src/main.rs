@@ -4,6 +4,10 @@
 
 mod browser;
 mod feed;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod update_macos;
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+mod update_windows;
 
 use browser::{Browser, BrowserEvent, BrowserHandle, Command};
 use feed::{CATEGORIES, Entry, FeedKind};
@@ -131,6 +135,8 @@ struct BookmarkApp {
     // リーダー表示の設定（記事を移っても続ける）と、表示中のページで抽出に失敗したか。
     reader: bool,
     reader_failed: bool,
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    updater: Option<update_windows::WindowsUpdater>,
     _browser_events: Task<()>,
     _browser_state: Task<()>,
 }
@@ -228,9 +234,16 @@ impl BookmarkApp {
             current_url: None,
             reader: false,
             reader_failed: false,
+            #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+            updater: None,
             _browser_events: browser_events,
             _browser_state: browser_state,
         };
+        #[cfg(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        ))]
+        cx.on_next_frame(window, |app, _, cx| app.start_updater(cx));
         app.reload(cx);
         app
     }
@@ -594,7 +607,7 @@ impl BookmarkApp {
                     .child(div().flex_1().min_w_0().child(label)),
             );
         }
-        div()
+        let rail = div()
             .id("rail")
             .w(px(184.))
             .flex_shrink_0()
@@ -627,8 +640,13 @@ impl BookmarkApp {
                     ),
             )
             .child(kinds)
-            .child(categories)
-            .child(div().mt_auto().child(keys))
+            .child(categories);
+        #[cfg(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        ))]
+        let rail = rail.children(self.update_controls(cx));
+        rail.child(div().mt_auto().child(keys))
     }
 
     fn entry_row(
@@ -1414,6 +1432,8 @@ fn relative_age(date: &str, now: SystemTime) -> Option<String> {
 }
 
 fn main() {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    update_windows::initialize();
     browser::configure_renderer();
     if std::env::args().any(|arg| arg == "--check-feeds") {
         let result = (|| -> anyhow::Result<()> {

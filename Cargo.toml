@@ -15,9 +15,23 @@ roxmltree = "0.21"
 url = "2"
 wry = { version = "=0.57.1", default-features = false, features = ["os-webview"] }
 
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
+hex = "0.4"
+minisign-verify = "0.3"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+velopack = { version = "=1.2.161", features = ["public-utils"] }
+
 # Xcode 本体なしでビルドできるよう、Metal シェーダーを起動時にコンパイルする。
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+libloading = "0.8.9"
+objc2 = "0.6.5"
 
 [build-dependencies]
 winresource = "0.1.34"

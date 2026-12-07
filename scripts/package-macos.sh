@@ -65,7 +65,7 @@ plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 
 zip="dist/HatebuReader-$label-macos-arm64.zip"
-ditto -c -k --no-xattrs "$stage" "$zip"
+ditto -c -k "$stage" "$zip"
 ditto -x -k "$zip" "$work/extracted"
 unpacked_app="$work/extracted/Hatebu Reader.app"
 framework="$unpacked_app/Contents/Frameworks/Sparkle.framework"
